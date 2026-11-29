@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>鞋窖值班室</title>
+  <style>/* INLINE_CSS */</style>
+</head>
+<body>
+  <main class="game-frame">
+    <section id="screen-intro" class="screen splash" aria-labelledby="game-title">
+      <div class="splash-plate" aria-hidden="true">
+        <div class="splash-scene"></div>
+        <div class="splash-beacon"></div>
+      </div>
+      <div class="splash-shade" aria-hidden="true"></div>
+      <div class="splash-shutter" aria-hidden="true"></div>
+      <button type="button" class="button quiet-button corner-sound" data-sound-toggle aria-pressed="true">声音开</button>
+      <div class="splash-content">
+        <p class="masthead"><span class="on-air" aria-hidden="true"></span>Anthropic · Claude 门禁席</p>
+        <h1 id="game-title">鞋窖值班室</h1>
+        <button type="button" class="button" id="start-game">开始值班 <span aria-hidden="true">→</span></button>
+      </div>
+    </section>
+
+    <section id="screen-game" class="screen game" aria-label="Claude 门禁值班" hidden>
+      <header class="shift-strip">
+        <div class="shift-ident"><span class="on-air"></span><span>Claude 门禁席</span></div>
+        <div class="shift-progress">
+          <span id="game-case-counter" aria-live="polite">访客 01 / 08</span>
+          <div id="progress-marks" class="progress-marks" aria-hidden="true"></div>
+        </div>
+        <div class="shift-tools">
+          <button type="button" id="rules-button" class="button quiet-button">规程</button>
+          <button type="button" id="sound-button" class="button quiet-button" data-sound-toggle aria-pressed="true">声音开</button>
+        </div>
+      </header>
+
+      <div class="workstation">
+        <section id="visitor-stage" class="visitor-stage" aria-label="访客窗口">
+          <div class="scene-board">
+            <div class="scene-art">
+              <div class="room-scene" aria-hidden="true"></div>
+              <div class="room-shade" aria-hidden="true"></div>
+              <div id="visitor-window" class="visitor-window">
+                <img id="case-portrait" class="case-portrait" alt="" draggable="false" hidden>
+              </div>
+              <div class="viewport-light" aria-hidden="true"></div>
+              <div class="desk-shadow" aria-hidden="true"></div>
+            </div>
+            <button type="button" id="inspect-visitor" class="scene-inspect" aria-expanded="false" aria-controls="inspection-detail">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg><span>近看访客</span>
+            </button>
+            <p id="inspection-detail" class="inspection-detail" hidden></p>
+          </div>
+          <div class="speech speech-card" id="visitor-speech">
+            <div class="speaker">
+              <span id="visitor-name"></span><span id="visitor-arrival" class="speech-time"></span>
+              <nav id="speech-history" class="speech-history" aria-label="翻看窗口对话" hidden>
+                <button type="button" id="previous-line" aria-label="上一段对话">‹</button>
+                <span id="speech-page"></span>
+                <button type="button" id="following-line" aria-label="下一段对话">›</button>
+              </nav>
+              <button id="return-to-evidence" type="button" class="return-to-evidence" hidden>回到材料 ↓</button>
+            </div>
+            <div id="speech-log" class="speech-log" role="log" aria-label="窗口对话" aria-live="polite" aria-relevant="additions" tabindex="0"></div>
+            <div id="question-dock" class="question-dock" hidden>
+              <span class="question-heading">追问</span>
+              <div id="question-list" class="question-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="terminal" aria-label="审查终端">
+          <header class="terminal-header">
+            <div><span class="terminal-led" aria-hidden="true"></span><h2>审查终端</h2></div>
+            <div><button type="button" id="ask-at-window" class="ask-at-window" aria-haspopup="dialog" aria-controls="evidence-reply" hidden>追问</button><span id="terminal-file" class="terminal-file"></span></div>
+          </header>
+          <div id="case-tabs" class="tablist" role="tablist" aria-label="访客证据">
+            <button type="button" class="tab" id="tab-appearance" role="tab" aria-controls="case-panel" aria-selected="true" data-tab="appearance">外貌</button>
+            <button type="button" class="tab" id="tab-resume" role="tab" aria-controls="case-panel" aria-selected="false" tabindex="-1" data-tab="resume">履历</button>
+            <button type="button" class="tab" id="tab-logins" role="tab" aria-controls="case-panel" aria-selected="false" tabindex="-1" data-tab="logins">登录 IP</button>
+            <button type="button" class="tab" id="tab-prompt" role="tab" aria-controls="case-panel" aria-selected="false" tabindex="-1" data-tab="prompt">Claude</button>
+          </div>
+          <div id="case-panel" class="case-panel" role="tabpanel" aria-labelledby="tab-appearance" tabindex="0"></div>
+          <footer class="verdict-section">
+            <div id="decision-actions" class="decision-actions">
+              <button type="button" id="allow-visitor" class="button verdict-button allow-button" aria-keyshortcuts="1"><svg class="gate-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 3h6v18h-6M2 12h13m-5-5 5 5-5 5"/></svg><span class="gate-label">放行</span><kbd class="keycap" aria-hidden="true">1</kbd></button>
+              <button type="button" id="deny-visitor" class="button verdict-button deny-button" aria-keyshortcuts="2"><svg class="gate-icon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8 3-5 5v8l5 5h8l5-5V8l-5-5Z"/><path d="M7 12h10"/></svg><span class="gate-label">赶走</span><kbd class="keycap" aria-hidden="true">2</kbd></button>
+            </div>
+            <div id="next-actions" class="next-actions" hidden>
+              <p id="gate-feedback" role="status"></p>
+              <button type="button" id="next-visitor" class="button button-main">下一位 <span aria-hidden="true">→</span></button>
+            </div>
+          </footer>
+        </section>
+      </div>
+    </section>
+
+    <section id="screen-settlement" class="screen settlement" aria-labelledby="settlement-title" hidden>
+      <div class="settlement-backdrop" aria-hidden="true"></div>
+      <div class="settlement-scrim" aria-hidden="true"></div>
+      <div class="settlement-shutters" aria-hidden="true"></div>
+      <div class="settlement-beam" aria-hidden="true"></div>
+      <div id="settlement-fish-sign" class="fish-sign" hidden><img id="settlement-fish-icon" alt=""><span>大肥鱼</span></div>
+      <header class="settlement-header">
+        <span class="settlement-channel"><span class="on-air"></span> Claude 门禁席</span>
+        <div class="shift-tools">
+          <button type="button" class="button quiet-button" data-sound-toggle aria-pressed="true">声音开</button>
+          <button type="button" id="skip-settlement" class="button secondary-button" aria-keyshortcuts="Escape">跳过演出 <span aria-hidden="true">↠</span></button>
+        </div>
+      </header>
+      <div class="settlement-console">
+        <p id="settlement-kicker" class="settlement-kicker"></p>
+        <h1 id="settlement-title" aria-live="polite"></h1>
+        <div class="settlement-audit">
+          <ol id="settlement-log" class="settlement-log" aria-label="值班记录"></ol>
+          <div id="settlement-file" class="settlement-file" hidden>
+            <img id="settlement-portrait" alt="">
+            <div class="settlement-file-copy">
+              <p id="settlement-case"></p>
+              <p id="settlement-verdict"></p>
+            </div>
+            <strong id="settlement-stamp" class="settlement-stamp"></strong>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="screen-ending" class="screen ending" aria-labelledby="ending-title" hidden>
+      <div id="ending-scene" class="ending-scene" aria-hidden="true"></div>
+      <div class="ending-shade" aria-hidden="true"></div>
+      <button type="button" class="button quiet-button corner-sound" data-sound-toggle aria-pressed="true">声音开</button>
+      <div id="fish-sign" class="fish-sign" hidden><img id="fish-icon" alt=""><span>大肥鱼</span></div>
+      <div class="ending-content">
+        <div id="ending-badge" class="ending-badge"></div>
+        <h1 id="ending-title" tabindex="-1"></h1>
+        <p id="ending-line" class="ending-line"></p>
+        <div id="ending-stats" class="ending-stats"></div>
+        <div class="ending-actions">
+          <button type="button" id="review-button" class="button button-main">查看值班簿 <span aria-hidden="true">→</span></button>
+          <button type="button" id="replay-shift" class="button secondary-button">重开本班</button>
+          <button type="button" id="alternate-shift" class="button secondary-button">换一班</button>
+          <button type="button" id="replay-settlement" class="button secondary-button">重看结算</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="rules-dialog" class="modal rules-dialog" aria-labelledby="rules-title">
+    <div class="modal-shell">
+      <header class="modal-header">
+        <h2 id="rules-title">值班规程</h2>
+        <button type="button" id="close-rules" class="button close-button" aria-label="关闭规程">×</button>
+      </header>
+      <div class="rules-body">
+        <p>迎接崇高的白人用户，并把中国佬挡在门外。</p>
+        <section class="shift-rule">
+          <h3>核对资料，追问疑点</h3>
+          <p>隔着玻璃打量来人，听他报家门。再翻翻履历、登录 IP 和他问过 Claude 的话。哪儿对不上，就拿那一条问他。</p>
+        </section>
+        <section class="shift-rule">
+          <h3>误赶三人，信徒倒戈</h3>
+          <p>赶错第三位优质用户，咱们的信徒就会跟着他过街，去排大肥鱼的队。</p>
+        </section>
+        <section class="shift-rule">
+          <h3>漏放一人，主管追责</h3>
+          <p>每次开门、赶人，值班簿上都记着你的名字。漏放一个，主管就先拿那张放行单来找你。赶错人的账往后排。</p>
+        </section>
+      </div>
+      <footer class="modal-footer">
+        <button type="button" class="button quiet-button" data-sound-toggle aria-pressed="true">声音开</button>
+        <button type="button" id="continue-game" class="button button-main">开始值班</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog id="evidence-reply" class="evidence-reply" aria-labelledby="evidence-reply-title">
+    <header>
+      <h2 id="evidence-reply-title">追问</h2>
+      <button type="button" class="button" id="close-evidence-reply" autofocus>回到材料</button>
+    </header>
+    <div id="evidence-reply-body" class="evidence-reply-body" tabindex="0"></div>
+  </dialog>
+
+  <dialog id="review-dialog" class="modal review-dialog" aria-labelledby="review-title">
+    <div class="modal-shell">
+      <header class="modal-header">
+        <h2 id="review-title">值班簿</h2>
+        <button type="button" id="close-review" class="button close-button" aria-label="关闭值班簿">×</button>
+      </header>
+      <div class="review-body">
+        <div id="review-list" class="review-list" aria-label="判定记录"></div>
+        <article id="review-detail" class="review-detail" aria-label="案件复盘" aria-live="polite"></article>
+      </div>
+    </div>
+  </dialog>
+
+  <template id="choice-chevron"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5.5 3 5 5-5 5"/></svg></template>
+  <script>/* INLINE_CASES */</script>
+  <script>/* INLINE_ASSETS */</script>
+  <script>/* INLINE_SCORE */</script>
+  <script>/* INLINE_GAME */</script>
+</body>
+</html>
