@@ -20,11 +20,14 @@ for name in [*asset_names, "fish"]:
 
 score_names = ["night-shift", "coda-protected", "coda-shamed", "coda-defected"]
 score = {
-    name: base64.b64encode((source / "assets" / f"{name}.wav").read_bytes()).decode("ascii")
+    name: base64.b64encode((source / "assets" / f"{name}.flac").read_bytes()).decode("ascii")
     for name in score_names
 }
+deductions = json.loads((source / "deductions.json").read_text(encoding="utf-8"))
 parts = {
-    "CSS": (source / "style.css").read_text(encoding="utf-8"),
+    "CSS": "\n".join((source / name).read_text(encoding="utf-8") for name in ("style.css", "atmosphere.css", "duty.css")),
+    "DEDUCTIONS": "window.SHOE_DEDUCTIONS = " + json.dumps(deductions, ensure_ascii=False) + ";",
+    "ATMOSPHERE": (source / "atmosphere.js").read_text(encoding="utf-8"),
     "CASES": (source / "cases.js").read_text(encoding="utf-8"),
     "ASSETS": "window.SHOE_ART = Object.freeze(" + json.dumps(assets, separators=(",", ":")) + ");",
     "GAME": (source / "game.js").read_text(encoding="utf-8"),

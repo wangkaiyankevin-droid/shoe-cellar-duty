@@ -3,28 +3,17 @@
 
   const assets = window.SHOE_ART;
   const visitorsById = new Map(window.SHOE_CASES.map(visitor => [visitor.id, visitor]));
-  const shifts = [
-    [
-      ["21:02", "two-stops"],
-      ["21:05", "lifted-edge"],
-      ["21:08", "last-parcel"],
-      ["21:11", "exhibit-caption"],
-      ["21:14", "two-clocks"],
-      ["21:17", "sales-floor"],
-      ["21:20", "shared-antenna"],
-      ["21:24", "hotel-in-ten"],
-    ],
-    [
-      ["21:02", "lifted-edge"],
-      ["21:05", "two-stops"],
-      ["21:11", "exhibit-caption"],
-      ["21:20", "misprinted-tag"],
-      ["21:31", "shared-antenna"],
-      ["21:33", "two-clocks"],
-      ["21:35", "which-end"],
-      ["21:38", "weather-contact"],
-    ],
-  ].map(shift => shift.map(([arrival, id]) => ({ ...visitorsById.get(id), arrival })));
+  const shifts = window.SHOE_SHIFTS.map((shift, night) => shift.map(([arrival, id]) => {
+    const visitor = {
+      ...visitorsById.get(id), arrival, deduction: window.SHOE_DEDUCTIONS[id],
+      ...(night === 1 && window.SHOE_RETURN_VISITS[id]),
+    };
+    const [question, answer] = window.SHOE_FOLLOWUPS[night][id];
+    visitor.questions = [...visitor.questions, {source: "check", question, answer}];
+    return visitor;
+  }));
+  const shiftLabel = index => ["第一班", "第二班"][index];
+  const sourceLabel = { intro: "自述", appearance: "外貌", resume: "履历", logins: "登录 IP", prompt: "Claude", check: "核对单" };
 
   const endings = {
     protected: {
@@ -66,6 +55,9 @@
     activeTab: "appearance",
     phase: "intake",
     answers: new Set(),
+    picks: [],
+    pin: "",
+    yesterday: {},
     seenSources: new Set(),
     inspected: false,
     sound: readSoundPreference(),
@@ -73,6 +65,131 @@
     outcome: null,
   };
   let activeSettlement = null;
+  // Save only the player's actions. Rebuild all evidence and verdicts from the current roster.
+  const journalKey = "shoe-cellar-journal-v2";
+  const journal = readJournal();
+  let selectedNight = journal.night;
+  let persistent = true;
+  let restoring = false;
+  const panels = new Map();
+  const reading = new Map();
+
+  function readJournal() {
+    const fresh = { night: 0, shifts: [null, null], best: [null, null] };
+    try {
+      const saved = JSON.parse(localStorage.getItem(journalKey));
+      if (!saved || ![0,1].includes(saved.night) || !Array.isArray(saved.shifts) || !Array.isArray(saved.best)) return fresh;
+      fresh.night = saved.night;
+      shifts.forEach((roster, night) => {
+        const slot = saved.shifts[night];
+        const best = saved.best[night];
+        if (Number.isInteger(best) && best >= 0 && best <= roster.length) fresh.best[night] = best;
+        if (!slot || !roster[slot.position] || !Number.isInteger(slot.position)) return;
+        if (!["intake", "decided", "ending"].includes(slot.phase) || (slot.phase === "ending" && slot.position !== roster.length-1)) return;
+        if (!Array.isArray(slot.entries) || slot.entries.length !== slot.position + Number(slot.phase !== "intake")) return;
+        const soundData = (action, i) => action && action.id === roster[i].id &&
+          Array.isArray(action.answers) && action.answers.every(n => Number.isInteger(n) && roster[i].questions[n]) &&
+          Array.isArray(action.picks) && action.picks.every(n => [0,1,2].includes(n));
+        if (!slot.entries.every((entry, i) => soundData(entry, i) && typeof entry.allow === "boolean")) return;
+        if (!soundData(slot, slot.position) || !Array.isArray(slot.seen) || !tabs.some(t => t.dataset.tab === slot.tab)) return;
+        fresh.shifts[night] = slot;
+      });
+    } catch { /* Storage can be unavailable for an offline file. */ }
+    return fresh;
+  }
+
+  function checkpoint() {
+    if (restoring || state.screen === "intro") return;
+    if (state.screen === "ending" && journal.shifts[state.shift]?.phase === "ending") return;
+    const complete = state.screen === "ending";
+    const log = $("speech-log");
+    journal.night = state.shift;
+    journal.shifts[state.shift] = {
+      id: currentVisitor().id, position: state.position, phase: complete ? "ending" : state.phase,
+      yesterday: state.yesterday,
+      entries: state.decisions.map(({ visitor, allow, answers, picks }) => ({id: visitor.id, allow, answers, picks})),
+      tab: state.activeTab, seen: [...state.seenSources], answers: [...state.answers], picks: [...state.picks],
+      inspected: state.inspected, pin: state.pin, page: [...log.children].findIndex(el => !el.hidden),
+      expanded: !!log.querySelector("details[open]"),
+      offsets: Object.fromEntries([...reading, [state.activeTab, $("case-panel").scrollTop]]),
+      speechOffset: log.scrollTop,
+    };
+    try { localStorage.setItem(journalKey, JSON.stringify(journal)); persistent = true; }
+    catch { persistent = false; }
+  }
+
+  function chooseNight(night) {
+    selectedNight = night;
+    const slot = journal.shifts[night];
+    const done = slot?.phase === "ending";
+    $("shift-select").hidden = !journal.shifts.some(Boolean);
+    for (const button of $("shift-select").children) {
+      button.setAttribute("aria-pressed", String(Number(button.dataset.night) === night));
+    }
+    $("start-label").textContent = done ? "查看结局" : slot ? "继续值班" : "开始值班";
+    const note = $("save-note");
+    note.hidden = $("shift-select").hidden;
+    note.textContent = done ? "本班最佳 · 判对 " + journal.best[night] + " / 8" :
+      slot ? "访客 " + pad(slot.position+1) + " / 08　" + shifts[night][slot.position].name :
+      (night ? "11 月 20 日 · 八位访客" : "11 月 19 日 · 八位访客");
+    if (!persistent) note.textContent += "　进度仅在本页保留";
+  }
+
+  function toTitle() {
+    checkpoint();
+    stopAmbient();
+    cueScore(null);
+    window.NightScene?.reset();
+    showScreen("intro");
+    chooseNight(state.shift);
+    $("start-game").focus({preventScroll:true});
+  }
+
+  function makeEntry(visitor, allow, answers, picks) {
+    return { visitor, allow, miss: allow && visitor.cn, mistake: !allow && !visitor.cn, answers: [...answers], picks: [...picks] };
+  }
+
+  function enterNight(night) {
+    const slot = journal.shifts[night];
+    if (!slot) return startShift(night, true);
+    restoring = true;
+    try {
+      state.shift = night;
+      state.yesterday = slot.yesterday || {};
+      state.position = slot.position;
+      state.outcome = null;
+      state.decisions = slot.entries.map(({allow, answers, picks}, i) => makeEntry(shifts[night][i], allow, answers, picks));
+      if (slot.phase === "ending") {
+        state.answers = new Set(slot.answers);
+        state.picks = [...slot.picks];
+        state.phase = "decided";
+        return showEnding(countResults());
+      }
+      showScreen("game");
+      showVisitor(false);
+      for (const name of slot.seen) state.seenSources.add(name);
+      state.picks = [...slot.picks];
+      for (const index of slot.answers) askQuestion(index);
+      refreshSlip();
+      if (slot.phase === "decided") {
+        const previous = state.decisions.pop();
+        decide(previous.allow);
+      } else setInspection(!!slot.inspected);
+      setTab(slot.tab);
+      const log = $("speech-log");
+      if (log.children[slot.page]) showSpeechPage(log.children[slot.page]);
+      if (slot.expanded && log.querySelector("details")) log.querySelector("details").open = true;
+      for (const [name, y] of Object.entries(slot.offsets || {})) if (Number.isFinite(y)) reading.set(name,y);
+      $("case-panel").scrollTop = reading.get(slot.tab) || 0;
+      log.scrollTop = Number(slot.speechOffset) || 0;
+      if (typeof slot.pin === "string" && slot.pin) pinToken(slot.pin);
+      cueScore("night-shift");
+      if (state.sound) startAmbient();
+      if (state.phase === "decided") $("next-visitor").focus({preventScroll:true});
+      else focusWindow();
+    } finally { restoring = false; }
+  }
+
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -100,6 +217,8 @@
       $("screen-" + screen).hidden = screen !== name;
     }
     state.screen = name;
+    window.NightScene?.show(name);
+    if (document.scrollingElement.scrollTop) window.scrollTo(0, 0);
   }
 
   function openModal(dialog) {
@@ -120,7 +239,12 @@
     const index = state.position;
     const total = shifts[state.shift].length;
     state.phase = "intake";
+    window.NightScene?.reset();
     state.answers.clear();
+    state.pin = "";
+    state.picks = [];
+    state.activeTab = "appearance";
+    $("shift-date").replaceChildren(shiftLabel(state.shift), element("span", "", " · 11." + (19 + state.shift)));
     state.seenSources.clear();
     state.inspected = false;
 
@@ -130,13 +254,21 @@
     $("terminal-file").textContent = "档案 " + pad(visitor.portrait);
     $("visitor-name").textContent = visitor.name;
     $("visitor-arrival").textContent = visitor.arrival;
-    $("speech-log").replaceChildren(element("p", "opening-line", visitor.intro));
+    const previous = state.yesterday[visitor.id];
+    const greeting = window.SHOE_RECOLLECTIONS[visitor.id];
+    const intro = greeting && typeof previous === "boolean"
+      ? greeting[previous ? 0 : 1] + visitor.intro.slice(visitor.intro.indexOf("。") + 1)
+      : visitor.intro;
+    const opening = element("p", "opening-line", intro);
+    $("speech-log").replaceChildren(opening);
+    indexTokens(opening);
     $("question-list").replaceChildren();
     state.seenSources.add("intro");
     $("speech-history").hidden = true;
     $("speech-log").scrollTop = 0;
     $("return-to-evidence").hidden = true;
     $("inspection-detail").textContent = visitor.detail;
+    indexTokens($("inspection-detail"));
     setInspection(false);
     $("inspect-visitor").disabled = false;
 
@@ -157,6 +289,7 @@
     $("deny-visitor").disabled = false;
     $("next-actions").hidden = true;
     setMusicLevel(.78);
+    createEvidence();
     setTab("appearance");
   }
 
@@ -164,6 +297,9 @@
     cancelSettlement();
     stopAmbient();
     state.shift = shiftIndex;
+    const firstShift = journal.shifts[0];
+    state.yesterday = shiftIndex === 1 && firstShift?.phase === "ending"
+      ? Object.fromEntries(firstShift.entries.map(entry => [entry.id, entry.allow])) : {};
     state.position = 0;
     state.decisions = [];
     state.outcome = null;
@@ -258,42 +394,230 @@
     return history;
   }
 
-  function renderEvidence() {
+  function leadIndex() {
+    return currentVisitor().questions.findIndex(q => q.reveal);
+  }
+
+  function hasSlip() {
+    return state.answers.has(leadIndex());
+  }
+
+  function solved() {
+    return state.picks.includes(currentVisitor().deduction.correct);
+  }
+
+  // Buttons wrap individual times and document numbers without changing line height.
+  function indexTokens(root) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.parentElement?.closest("button, summary, h3, h4, .slip-id")) texts.push(node);
+    }
+    const token = /\b(?:[A-Z]{1,4}-\d{1,4}|\d{2}:\d{2})\b/g;
+    for (const node of texts) {
+      const source = node.data;
+      let start = 0;
+      const parts = document.createDocumentFragment();
+      for (const match of source.matchAll(token)) {
+        const key = match[0];
+        const tag = element("button", "token", key);
+        tag.type = "button";
+        tag.dataset.token = key;
+        tag.title = "在资料中标记 " + key;
+        tag.setAttribute("aria-pressed", "false");
+        parts.append(source.slice(start,match.index), tag);
+        start = match.index + key.length;
+      }
+      if (start) {
+        parts.append(source.slice(start));
+        node.replaceWith(parts);
+      }
+    }
+  }
+
+  function updateMarks() {
+    const key = state.pin;
+    $("unpin").hidden = !key;
+    $("terminal-id").hidden = !!key;
+    $("unpin").textContent = key ? "标记 " + key + "  ×" : "";
+    for (const [name, panel] of panels) {
+      let matches = 0;
+      for (const tag of panel.querySelectorAll("[data-token]")) {
+        const hit = tag.dataset.token === key;
+        tag.setAttribute("aria-pressed", String(hit));
+        if (hit) matches++;
+      }
+      const tab = $("tab-" + name);
+      tab.classList.toggle("matched", !!matches);
+      tab.setAttribute("aria-label", sourceLabel[name] + (matches ? "，标记命中 " + matches + " 处" : ""));
+    }
+    for (const tag of $("visitor-stage").querySelectorAll("[data-token]")) {
+      tag.setAttribute("aria-pressed", String(tag.dataset.token === key));
+    }
+  }
+
+  function pinToken(key) {
+    state.pin = state.pin === key ? "" : key;
+    updateMarks();
+    playSound("pin");
+    checkpoint();
+  }
+
+  function evidenceAction(label, action) {
+    const button = element("button", "request-record", label);
+    button.type = "button";
+    button.dataset.action = action;
+    return button;
+  }
+
+  function mountRecords() {
+    const visitor = currentVisitor();
+    const records = panels.get("logins").querySelector(".verification-records");
+    const collected = hasSlip();
+    const fields = collected ? visitor.verification : visitor.verification.slice(0,-1);
+    records.replaceChildren(element("h4", "record-subtitle", "当班核验材料"), fieldList(fields));
+    if (!collected && state.phase === "intake") {
+      const lead = visitor.questions[leadIndex()];
+      records.append(evidenceAction("补查记录　·　追问" + sourceLabel[lead.source] + "疑点  →", "request"));
+    } else if (collected) {
+      records.lastElementChild.lastElementChild.classList.add("filed");
+    }
+    indexTokens(records);
+  }
+
+  function mountSlip() {
+    const visitor = currentVisitor();
+    const lead = visitor.questions[leadIndex()];
+    const test = visitor.deduction;
+    const doc = element("section", "check-slip");
+    const mast = element("div", "slip-id");
+    mast.append(element("span", "", visitor.name), element("span", "", "11." + (19 + state.shift) + " / " + pad(state.position+1)));
+    doc.append(mast);
+    if (!hasSlip()) {
+      doc.append(element("h3", "", state.phase === "decided" ? "本次未取证" : "等一份凭据"));
+      if (state.phase === "intake") {
+        doc.append(element("p", "", "从「" + sourceLabel[lead.source] + "」里找线索，听听对方怎么解释。"),
+          evidenceAction("追问　" + lead.question, "request"));
+      }
+    } else {
+      doc.append(element("h3", "", lead.revealTitle), element("p", "slip-clue", lead.reveal),
+        element("p", "check-prompt", test.prompt));
+      const choices = element("div", "check-choices");
+      test.options.forEach((label, n) => {
+        const option = element("button", "check-choice");
+        option.type = "button";
+        option.dataset.pick = n;
+        option.append(element("b", "", "ABC"[n]), element("span", "", label));
+        choices.append(option);
+      });
+      const feedback = element("p", "check-feedback");
+      feedback.setAttribute("role", "status");
+      const footer = element("div", "slip-foot");
+      footer.append(evidenceAction("拿凭据追问  →", "follow"), element("strong", "ink-seal", "已核实"));
+      doc.append(choices, feedback, footer);
+    }
+    indexTokens(doc);
+    panels.get("check").replaceChildren(doc);
+    refreshSlip();
+  }
+
+  function refreshSlip() {
+    const test = currentVisitor().deduction;
+    const done = solved();
+    const ready = hasSlip();
+    const actions = state.phase === "intake";
+    const tab = $("tab-check");
+    tab.classList.toggle("ready", ready && !done);
+    tab.classList.toggle("solved", done);
+    tab.textContent = done ? "已核实" : "核对单";
+    $("open-slip").hidden = !ready || !actions;
+    if (ready || !actions) $("return-to-evidence").hidden = true;
+    $("open-slip").textContent = done ? "回看核对单" : "查看核对单";
+    if (!ready) return;
+    const doc = panels.get("check");
+    doc.querySelector(".slip-foot").hidden = !done;
+    const follow = doc.querySelector('[data-action="follow"]');
+    follow.hidden = !actions;
+    follow.textContent = state.answers.has(currentVisitor().questions.length-1) ? "回看这次追问" : "拿凭据追问  →";
+    for (const button of doc.querySelectorAll("[data-pick]")) {
+      const index = Number(button.dataset.pick);
+      const tried = state.picks.includes(index);
+      button.disabled = !actions || done || tried;
+      button.classList.toggle("right", tried && index === test.correct);
+      button.classList.toggle("wrong", tried && index !== test.correct);
+    }
+    const note = doc.querySelector(".check-feedback");
+    note.classList.toggle("verified", done);
+    note.textContent = done ? test.reason : !actions ? "本单未核实。" : state.picks.length ? "再查一查　" + test.hint : "";
+  }
+
+  function tryPick(index) {
+    if (state.phase !== "intake" || !hasSlip() || solved() || state.picks.includes(index) || ![0,1,2].includes(index)) return;
+    state.picks.push(index);
+    refreshSlip();
+    playSound(solved() ? "verify" : "retry");
+    const panel = $("case-panel");
+    const rect = panel.querySelector(solved() ? ".slip-foot" : ".check-feedback").getBoundingClientRect();
+    const gap = rect.bottom - panel.getBoundingClientRect().bottom + 12;
+    if (gap > 0) panel.scrollTop += gap;
+    checkpoint();
+  }
+
+  function createEvidence() {
     const visitor = currentVisitor();
     const panel = $("case-panel");
-    const view = document.createDocumentFragment();
-    const tab = state.activeTab;
-    if (tab === "appearance") {
-      view.append(element("h3", "pane-title", visitor.name + " · " + visitor.role),
-        ...visitor.appearance.split("\n\n").map(paragraph => element("p", "clue-copy", paragraph)));
-    } else if (tab === "resume") {
-      for (const [kind, title] of [["work", "工作经历"], ["education", "教育经历"]]) {
-        const entries = visitor.resume.filter(entry => entry.kind === kind);
-        if (!entries.length) continue;
-        const section = element("section", "resume-group");
-        const heading = element("h3", "pane-title", title);
-        heading.id = "resume-" + kind + "-heading";
-        section.setAttribute("aria-labelledby", heading.id);
-        section.append(heading, careerHistory(entries));
-        view.append(section);
-      }
-    } else if (tab === "logins") {
-      const materials = element("section", "verification-records");
-      materials.append(element("h4", "record-subtitle", "当班核验材料"), fieldList(visitor.verification));
-      view.append(element("h3", "pane-title", "近期登录 IP"), loginTable(visitor.logins), materials);
-    } else {
-      view.append(element("h3", "pane-title", "向 Claude 提出的问题"), promptHistory(visitor.prompts));
+    panels.clear();
+    reading.clear();
+    for (const tab of tabs) {
+      const view = element("div", "material");
+      view.hidden = true;
+      panels.set(tab.dataset.tab, view);
     }
-    panel.replaceChildren(view);
+    panels.get("appearance").append(element("h3", "pane-title", visitor.name + " · " + visitor.role),
+      ...visitor.appearance.split("\n\n").map(paragraph => element("p", "clue-copy", paragraph)));
+    for (const [kind, title] of [["work", "工作经历"], ["education", "教育经历"]]) {
+      const entries = visitor.resume.filter(entry => entry.kind === kind);
+      if (!entries.length) continue;
+      const section = element("section", "resume-group");
+      const heading = element("h3", "pane-title", title);
+      heading.id = "resume-" + kind + "-heading";
+      section.setAttribute("aria-labelledby", heading.id);
+      section.append(heading, careerHistory(entries));
+      panels.get("resume").append(section);
+    }
+    panels.get("logins").append(element("h3", "pane-title", "近期登录 IP"),
+      loginTable(visitor.logins), element("section", "verification-records"));
+    panels.get("prompt").append(element("h3", "pane-title", "向 Claude 提出的问题"), promptHistory(visitor.prompts));
+    for (const view of panels.values()) indexTokens(view);
+    mountRecords();
+    mountSlip();
+    panel.replaceChildren(...panels.values());
+    updateMarks();
+  }
+
+  function renderEvidence() {
+    const tab = state.activeTab;
+    const panel = $("case-panel");
+    for (const [key, view] of panels) view.hidden = key !== tab;
     panel.setAttribute("aria-labelledby", "tab-" + tab);
-    panel.scrollTop = 0;
+    panel.scrollTop = reading.get(tab) || 0;
+    if (state.pin && !reading.has(tab)) {
+      const hit = panels.get(tab).querySelector('.token[aria-pressed="true"]');
+      if (hit) panel.scrollTop += Math.max(0, hit.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientHeight / 3);
+    }
+  }
+
+  function openSlip() {
+    setTab("check", true);
+    if (window.matchMedia("(max-width:880px)").matches) $("case-tabs").scrollIntoView({block:"start"});
   }
 
   function dialogueChoices() {
     const list = $("question-list");
     const questions = currentVisitor().questions;
     for (const [index, question] of questions.entries()) {
-      if (!state.seenSources.has(question.source)) continue;
+      if (question.source === "check" || !state.seenSources.has(question.source)) continue;
       let button = list.querySelector('[data-question="' + index + '"]');
       if (!button) {
         button = element("button", "dialogue-choice");
@@ -311,10 +635,15 @@
       const status = current ? "已答" : "回看";
       if (button.lastElementChild.textContent !== status) button.lastElementChild.textContent = status;
     }
-    $("question-dock").hidden = state.phase !== "intake" || !list.childElementCount;
+    $("question-dock").hidden = state.phase !== "intake";
+    $("question-dock").classList.toggle("waiting", !list.childElementCount);
+    for (const tab of tabs) {
+      const canAsk = tab.dataset.tab !== "check" && questions.some((question, i) => question.source === tab.dataset.tab && !state.answers.has(i));
+      tab.classList.toggle("has-question", canAsk && state.phase === "intake");
+    }
     const ask = $("ask-at-window");
     const index = questions.findIndex(question => question.source === state.activeTab);
-    ask.hidden = index < 0 || state.phase !== "intake";
+    ask.hidden = state.activeTab === "check" || index < 0 || state.phase !== "intake";
     if (!ask.hidden) {
       const asked = state.answers.has(index);
       ask.dataset.index = String(index);
@@ -324,18 +653,20 @@
   }
 
   function setTab(tab, focus = false) {
+    if (panels.get(state.activeTab) && !panels.get(state.activeTab).hidden) {
+      reading.set(state.activeTab, $("case-panel").scrollTop);
+    }
     state.activeTab = tab;
     state.seenSources.add(tab);
     for (const button of tabs) {
       const selected = button.dataset.tab === tab;
-      const hasQuestion = currentVisitor().questions.some(question => question.source === button.dataset.tab);
-      button.classList.toggle("has-question", hasQuestion && state.phase === "intake");
       button.setAttribute("aria-selected", String(selected));
       button.tabIndex = selected ? 0 : -1;
-      if (selected && focus) button.focus();
+      if (selected && focus) button.focus({preventScroll:true});
     }
     renderEvidence();
     dialogueChoices();
+    checkpoint();
   }
 
   function spokenLine(style, speaker, words) {
@@ -356,12 +687,14 @@
     log.scrollTop = 0;
     setMusicLevel(page.classList.contains("spoken-exchange") ? .55 : .78);
     dialogueChoices();
+    checkpoint();
   }
 
   function askQuestion(index, fromMaterials = false) {
     const visitor = currentVisitor();
     const question = visitor.questions[index];
     if (state.phase !== "intake" || !question || !state.seenSources.has(question.source)) return;
+    if (question.source === "check" && !solved()) return;
     const log = $("speech-log");
     const id = "exchange-" + index;
     let exchange = $(id);
@@ -377,7 +710,13 @@
         exchange.append(clue);
       }
       state.answers.add(index);
+      indexTokens(exchange);
       log.append(exchange);
+      if (question.reveal) {
+        mountSlip();
+        mountRecords();
+      }
+      updateMarks();
     }
     showSpeechPage(exchange);
     if (fromMaterials) {
@@ -385,26 +724,24 @@
       reply.removeAttribute("id");
       const reader = $("evidence-reply");
       reader.dataset.exchange = id;
+      $("reply-slip").hidden = !question.reveal;
       $("evidence-reply-body").replaceChildren(reply);
       openModal(reader);
       $("evidence-reply-body").scrollTop = 0;
     } else {
-      $("return-to-evidence").hidden = false;
+      $("return-to-evidence").hidden = hasSlip();
     }
-    playSound("tab");
+    playSound(question.reveal ? "paper" : "tab");
   }
 
   function decide(allow) {
-    if (state.screen !== "game" || state.phase !== "intake" || rules.hasAttribute("open")) return;
+    if (state.screen !== "game" || state.phase !== "intake" || document.querySelector("dialog[open]")) return;
     const visitor = currentVisitor();
-    state.decisions.push({
-      visitor,
-      allow,
-      miss: allow && visitor.cn,
-      mistake: !allow && !visitor.cn,
-      answers: [...state.answers],
-    });
+    state.decisions.push(makeEntry(visitor, allow, state.answers, state.picks));
     state.phase = "decided";
+    if (hasSlip()) refreshSlip();
+    else { mountRecords(); mountSlip(); updateMarks(); }
+    window.NightScene?.verdict(allow);
     const log = $("speech-log");
     const farewell = spokenLine("reaction-line", visitor.name, allow ? visitor.reaction.allow : visitor.reaction.deny);
     log.append(farewell);
@@ -413,8 +750,13 @@
     setInspection(false);
     $("inspect-visitor").disabled = true;
     $("return-to-evidence").hidden = true;
+    $("visitor-window").classList.remove("entering");
     $("visitor-window").classList.add("departing");
-    $("gate-feedback").textContent = allow ? "门禁开启。欢迎，亲爱的用户。" : "门禁关闭。请访客离开窗口。";
+    $("gate-feedback").dataset.gate = allow ? "open" : "closed";
+    $("gate-feedback").replaceChildren(
+      element("span", "gate-status", allow ? "闸门已开　·　放行" : "闸门关闭　·　赶走"),
+      element("span", "gate-words", "「" + (allow ? visitor.reaction.allow : visitor.reaction.deny) + "」")
+    );
     $("allow-visitor").disabled = true;
     $("deny-visitor").disabled = true;
     $("decision-actions").hidden = true;
@@ -423,7 +765,8 @@
     const next = $("next-visitor");
     next.firstChild.nodeValue = last ? "结束值班 " : "下一位 ";
     playSound(allow ? "allow" : "deny");
-    next.focus();
+    next.focus({preventScroll:true});
+    checkpoint();
   }
 
   function nextVisitor() {
@@ -476,7 +819,7 @@
 
   function playAudit(run, index) {
     const log = $("settlement-log");
-    if (index === 0) setBeat("audit", "门禁指令存档", "逐笔复核");
+    if (index === 0) setBeat("audit", shiftLabel(state.shift) + " · 门禁指令存档", "逐笔复核");
 
     const entry = state.decisions[index];
     const row = log.children[index];
@@ -484,10 +827,11 @@
     row.lastElementChild.textContent = decisionStatus(entry);
     if (index > 0) log.children[index - 1].classList.remove("current");
     row.classList.add("current");
-    playSound("audit-mark", run);
+    playSound(entry.miss || entry.mistake ? "audit-error" : "audit-mark", run);
 
     const next = index + 1;
-    if (next < state.decisions.length) afterBeat(run, 140, () => playAudit(run, next));
+    const pause = next === run.trigger ? 440 : entry.miss || entry.mistake ? 315 : 175;
+    if (next < state.decisions.length) afterBeat(run, pause, () => playAudit(run, next));
     else afterBeat(run, 225, () => showFinding(run));
   }
 
@@ -513,7 +857,7 @@
     $("settlement-file").hidden = false;
     setBeat("finding", "复核结果", final.finding);
     playSound(outcome === "protected" ? "audit-pass" : "audit-stop", run);
-    afterBeat(run, 1310, () => showImpact(run));
+    afterBeat(run, 1650, () => showImpact(run));
   }
 
   function showImpact(run) {
@@ -523,7 +867,7 @@
     $("settlement-fish-sign").hidden = outcome !== "defected";
     setBeat("impact", "", endings[outcome].impact);
     playSound("impact-" + outcome, run);
-    afterBeat(run, 1160, () => finishSettlement(true));
+    afterBeat(run, 1600, () => finishSettlement(true));
   }
 
   function startSettlement() {
@@ -573,14 +917,22 @@
     badge.textContent = final.badge ?? "";
     badge.hidden = !final.badge;
     $("ending-title").textContent = final.title;
+    const verified = state.decisions.filter(entry => entry.picks.includes(entry.visitor.deduction.correct)).length;
+    const firstTry = state.decisions.filter(entry => entry.picks[0] === entry.visitor.deduction.correct).length;
+    journal.best[state.shift] = Math.max(journal.best[state.shift] || 0, correct);
+    $("shift-record").textContent = shiftLabel(state.shift) + "　核实 " + verified + " / 8　一次核准 " + firstTry + "　最佳判对 " + journal.best[state.shift] + " / 8";
+    const nextNight = journal.shifts[1-state.shift];
+    $("alternate-shift").textContent = nextNight && nextNight.phase !== "ending" ? "继续" + shiftLabel(1-state.shift) : "换一班";
     const trigger = triggerIndex();
     const person = state.decisions[trigger]?.visitor.name;
     if (state.outcome === "shamed") {
       $("ending-line").textContent = `你给 ${pad(trigger + 1)} 号${person}开了门。下班刷工牌：「感谢来访。」`;
     } else if (state.outcome === "defected") {
-      $("ending-line").textContent = person + " 是第三位被误赶的访客。对面的招牌亮了，窗口前的队伍也跟了过去。";
+      $("ending-line").textContent = "你赶走的第三位好客人" + person + "只问了一句「隔壁排哪队？」身后的人全跟着转了弯。";
     } else {
-      $("ending-line").textContent = "闸门升起。鞋窖组织保住了门禁席，来接班的人向你点了点头。";
+      $("ending-line").textContent = correct === 8
+        ? firstTry === 8 ? "八份凭据，一笔没改。主管看完，把你那支笔也锁进了保险柜。" : "八个人，八笔全对。主管大喜，亲手把明晚的班也排给了你。"
+        : "漏放一栏是零。主管在这儿就合上了值班簿。后面那" + (mistaken === 1 ? "一张" : "两张") + "投诉单，留给早班吧。";
     }
     $("ending-stats").replaceChildren(...[
       ["判对", correct], ["漏放", missed], ["误赶", mistaken],
@@ -592,9 +944,10 @@
     $("fish-sign").hidden = state.outcome !== "defected";
     $("replay-settlement").hidden = Boolean(reducedMotion?.matches);
     showScreen("ending");
+    checkpoint();
     cueScore("coda-" + outcome);
     if (animated) playSound(state.outcome);
-    $("ending-title").focus();
+    $("ending-title").focus({preventScroll:true});
   }
 
   function triggerIndex(outcome = state.outcome) {
@@ -624,7 +977,8 @@
         { label: "组织归档", value: visitor.cn ? "中国佬 / Chinaman" : "优质用户" },
         { label: "你的判定", value: (allow ? "放行" : "赶走") + " · " + decisionStatus(entry) },
         { label: "应当", value: visitor.cn ? "赶走" : "放行" },
-        { label: "追问", value: answers.length ? answers.map(n => visitor.questions[n].question).join(" / ") : "本案没有追问" },
+        { label: "核对单", value: entry.picks.includes(visitor.deduction.correct)
+          ? (entry.picks.length === 1 ? "一次核准" : "复查后核实") : answers.some(n => visitor.questions[n].reveal) ? "已取证，未核实" : "未取证" },
       ]),
       element("h3", "pane-title", "决定性证据"),
       evidence,
@@ -635,6 +989,22 @@
         : "这是本班第三次误赶，触发了倒戈结局。";
       body.push(element("p", "ending-trigger", statement));
     }
+    const {deduction} = visitor;
+    const answerKey = element("div", "review-key");
+    answerKey.append(element("h4", "", deduction.prompt));
+    for (const n of entry.picks.filter(n => n !== deduction.correct)) {
+      answerKey.append(element("p", "review-miss", "曾选　" + deduction.options[n]));
+    }
+    answerKey.append(element("strong", "", "核实　" + deduction.options[deduction.correct]), element("p", "", deduction.reason));
+    body.push(answerKey);
+    visitor.questions.forEach((question, n) => {
+      const exchange = element("details", "review-question");
+      const status = answers.includes(n) ? "已问" : question.source === "check" ? "凭据追问" : "未问";
+      exchange.append(element("summary", "", status + "　" + question.question),
+        element("p", "", question.answer));
+      if (question.reveal) exchange.append(element("p", "", question.revealTitle + "　" + question.reveal));
+      body.push(exchange);
+    });
     const detail = $("review-detail");
     detail.replaceChildren(...body);
     detail.scrollTop = 0;
@@ -787,6 +1157,11 @@
   const motifs = {
     arrive: [[106, 0, .08, "triangle"], [72, .085, .095, "triangle"]],
     tab: [[300, 0, .045, "triangle"]],
+    paper: [[204,0,.06,"triangle"],[322,.065,.06,"triangle"],[402,.11,.085,"sine"]],
+    pin: [[560,0,.05,"sine"],[720,.037,.06,"sine"]],
+    verify: [[103,0,.09,"square"],[349,.06,.13,"triangle"],[523,.155,.23,"sine"]],
+    retry: [[223,0,.09,"triangle"],[182,.07,.12,"triangle"]],
+    "audit-error": [[122,0,.08,"triangle"],[74,.076,.19,"square"]],
     allow: [[182, 0, .1, "triangle"], [272, .08, .2, "sine"]],
     deny: [[144, 0, .15, "square"], [79, .1, .14, "triangle"]],
     "audit-lock": [[91, 0, .20, "triangle"], [47, .065, .32, "sine"], [390, .18, .055, "square"]],
@@ -802,7 +1177,7 @@
   };
 
   function playSound(name, settlement) {
-    if (!activateAudio()) return;
+    if (restoring || !activateAudio()) return;
     for (const [frequency, delay, duration, wave] of motifs[name]) {
       const time = audioContext.currentTime + delay;
       const oscillator = audioContext.createOscillator();
@@ -855,7 +1230,44 @@
     $("fish-icon").src = assets.fish;
     $("settlement-fish-icon").src = assets.fish;
   }
-  $("start-game").addEventListener("click", () => startShift(0, true));
+  chooseNight(selectedNight);
+  $("start-game").addEventListener("click", () => enterNight(selectedNight));
+  $("shift-select").addEventListener("click", event => {
+    const tab = event.target.closest("[data-night]");
+    if (tab) chooseNight(Number(tab.dataset.night));
+  });
+  $("leave-shift").addEventListener("click", toTitle);
+  $("back-title").addEventListener("click", toTitle);
+  $("open-slip").addEventListener("click", openSlip);
+  $("reply-slip").addEventListener("click", () => {
+    closeModal(evidenceReply);
+    openSlip();
+  });
+  $("unpin").addEventListener("click", () => pinToken(""));
+  document.addEventListener("click", event => {
+    const tag = event.target.closest("[data-token]");
+    if (!tag) return;
+    pinToken(tag.dataset.token);
+    for (const copy of evidenceReply.querySelectorAll("[data-token]")) {
+      copy.setAttribute("aria-pressed", String(copy.dataset.token === state.pin));
+    }
+  });
+  $("case-panel").addEventListener("click", event => {
+    const pick = event.target.closest("[data-pick]");
+    if (pick) tryPick(Number(pick.dataset.pick));
+    if (event.target.closest('[data-action="follow"]')) {
+      askQuestion(currentVisitor().questions.length - 1, matchMedia("(max-width:880px)").matches);
+      refreshSlip();
+    }
+    if (event.target.closest('[data-action="request"]') && state.phase === "intake") {
+      const index = leadIndex();
+      const {source} = currentVisitor().questions[index];
+      state.seenSources.add(source);
+      askQuestion(index, matchMedia("(max-width:880px)").matches);
+    }
+  });
+  $("speech-log").addEventListener("toggle", checkpoint, true);
+  window.addEventListener("pagehide", checkpoint);
   $("rules-button").addEventListener("click", () => {
     $("continue-game").textContent = "回到窗口";
     openModal(rules);
@@ -887,6 +1299,7 @@
   });
   $("inspect-visitor").addEventListener("click", () => {
     setInspection(!state.inspected);
+    checkpoint();
     playSound("tab");
   });
   $("question-list").addEventListener("click", event => {
@@ -902,8 +1315,16 @@
     const clue = evidenceReply.querySelector("details");
     const original = $(evidenceReply.dataset.exchange)?.querySelector("details");
     if (original && clue) original.open = clue.open;
+    checkpoint();
+    if (state.activeTab === "check") {
+      const follow = panels.get("check").querySelector('[data-action="follow"]');
+      if (!document.activeElement?.getClientRects().length || document.activeElement === document.body) {
+        (follow?.getClientRects().length ? follow : $("tab-check")).focus({preventScroll:true});
+      }
+      return;
+    }
     const trigger = $("ask-at-window");
-    (trigger.getClientRects().length ? trigger : $("speech-log")).focus({ preventScroll: true });
+    (trigger.getClientRects().length ? trigger : $("case-panel")).focus({ preventScroll: true });
   });
   $("speech-history").addEventListener("click", event => {
     const button = event.target.closest("button");
@@ -931,10 +1352,20 @@
     if (button) renderReview(Number(button.dataset.review));
   });
   $("replay-shift").addEventListener("click", () => startShift(state.shift));
-  $("alternate-shift").addEventListener("click", () => startShift(1 - state.shift));
+  $("alternate-shift").addEventListener("click", () => {
+    const night = 1 - state.shift;
+    const other = journal.shifts[night];
+    if (other && other.phase !== "ending") enterNight(night);
+    else startShift(night);
+  });
   document.addEventListener("keydown", event => {
-    if (evidenceReply.open) return;
+    if (document.querySelector("dialog[open]")) return;
     if (event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.isComposing) return;
+    if (event.key === "Escape" && state.screen === "game" && state.inspected) {
+      setInspection(false);
+      checkpoint();
+      return;
+    }
     if (event.key === "Escape" && state.screen === "settlement") {
       event.preventDefault();
       finishSettlement();
@@ -947,6 +1378,7 @@
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
+      checkpoint();
       if (audioContext) audioContext.suspend().catch(() => {});
     } else if (state.sound && (currentCue || audioContext)) {
       activateAudio();
@@ -965,8 +1397,9 @@
       activeTab: state.activeTab,
       phase: state.phase,
       outcome: state.outcome,
-      decisions: state.decisions.map(({ visitor, allow, miss, mistake, answers }) =>
-        ({ id: visitor.id, allow, miss, mistake, answers: [...answers] })),
+      picks: [...state.picks], pin: state.pin,
+      decisions: state.decisions.map(({ visitor, allow, miss, mistake, answers, picks }) =>
+        ({ id: visitor.id, allow, miss, mistake, answers: [...answers], picks: [...picks] })),
     }),
   });
 })();

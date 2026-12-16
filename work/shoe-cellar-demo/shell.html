@@ -21,18 +21,24 @@
       <div class="splash-content">
         <p class="masthead"><span class="on-air" aria-hidden="true"></span>Anthropic · Claude 门禁席</p>
         <h1 id="game-title">鞋窖值班室</h1>
-        <button type="button" class="button" id="start-game">开始值班 <span aria-hidden="true">→</span></button>
+        <button type="button" class="button" id="start-game"><b id="start-label">开始值班</b> <span aria-hidden="true">→</span></button>
+        <div id="shift-select" class="shift-select" aria-label="选择班次" role="group" hidden>
+          <button type="button" data-night="0">第一班</button>
+          <button type="button" data-night="1">第二班</button>
+        </div>
+        <p id="save-note" hidden></p>
       </div>
     </section>
 
     <section id="screen-game" class="screen game" aria-label="Claude 门禁值班" hidden>
       <header class="shift-strip">
-        <div class="shift-ident"><span class="on-air"></span><span>Claude 门禁席</span></div>
+        <div class="shift-ident"><span class="on-air"></span><span class="booth-label">Claude 门禁席</span><strong id="shift-date"></strong></div>
         <div class="shift-progress">
           <span id="game-case-counter" aria-live="polite">访客 01 / 08</span>
           <div id="progress-marks" class="progress-marks" aria-hidden="true"></div>
         </div>
         <div class="shift-tools">
+          <button type="button" id="leave-shift" class="button quiet-button" title="保留进度，回到标题页">暂离</button>
           <button type="button" id="rules-button" class="button quiet-button">规程</button>
           <button type="button" id="sound-button" class="button quiet-button" data-sound-toggle aria-pressed="true">声音开</button>
         </div>
@@ -58,12 +64,13 @@
           <div class="speech speech-card" id="visitor-speech">
             <div class="speaker">
               <span id="visitor-name"></span><span id="visitor-arrival" class="speech-time"></span>
+              <button type="button" id="open-slip" class="open-slip" hidden>查看核对单</button>
               <nav id="speech-history" class="speech-history" aria-label="翻看窗口对话" hidden>
                 <button type="button" id="previous-line" aria-label="上一段对话">‹</button>
                 <span id="speech-page"></span>
                 <button type="button" id="following-line" aria-label="下一段对话">›</button>
               </nav>
-              <button id="return-to-evidence" type="button" class="return-to-evidence" hidden>回到材料 ↓</button>
+              <button id="return-to-evidence" type="button" class="return-to-evidence" hidden>资料 ↓</button>
             </div>
             <div id="speech-log" class="speech-log" role="log" aria-label="窗口对话" aria-live="polite" aria-relevant="additions" tabindex="0"></div>
             <div id="question-dock" class="question-dock" hidden>
@@ -75,7 +82,8 @@
 
         <section class="terminal" aria-label="审查终端">
           <header class="terminal-header">
-            <div><span class="terminal-led" aria-hidden="true"></span><h2>审查终端</h2></div>
+            <div id="terminal-id"><span class="terminal-led" aria-hidden="true"></span><h2>审查终端</h2></div>
+            <button type="button" id="unpin" title="取消标记" hidden></button>
             <div><button type="button" id="ask-at-window" class="ask-at-window" aria-haspopup="dialog" aria-controls="evidence-reply" hidden>追问</button><span id="terminal-file" class="terminal-file"></span></div>
           </header>
           <div id="case-tabs" class="tablist" role="tablist" aria-label="访客证据">
@@ -83,6 +91,7 @@
             <button type="button" class="tab" id="tab-resume" role="tab" aria-controls="case-panel" aria-selected="false" tabindex="-1" data-tab="resume">履历</button>
             <button type="button" class="tab" id="tab-logins" role="tab" aria-controls="case-panel" aria-selected="false" tabindex="-1" data-tab="logins">登录 IP</button>
             <button type="button" class="tab" id="tab-prompt" role="tab" aria-controls="case-panel" aria-selected="false" tabindex="-1" data-tab="prompt">Claude</button>
+            <button type="button" class="tab" id="tab-check" role="tab" aria-controls="case-panel" aria-selected="false" tabindex="-1" data-tab="check">核对单</button>
           </div>
           <div id="case-panel" class="case-panel" role="tabpanel" aria-labelledby="tab-appearance" tabindex="0"></div>
           <footer class="verdict-section">
@@ -132,13 +141,15 @@
     <section id="screen-ending" class="screen ending" aria-labelledby="ending-title" hidden>
       <div id="ending-scene" class="ending-scene" aria-hidden="true"></div>
       <div class="ending-shade" aria-hidden="true"></div>
-      <button type="button" class="button quiet-button corner-sound" data-sound-toggle aria-pressed="true">声音开</button>
+      <div class="ending-tools"><button type="button" id="back-title" class="button quiet-button">标题页</button>
+        <button type="button" class="button quiet-button" data-sound-toggle aria-pressed="true">声音开</button></div>
       <div id="fish-sign" class="fish-sign" hidden><img id="fish-icon" alt=""><span>大肥鱼</span></div>
       <div class="ending-content">
         <div id="ending-badge" class="ending-badge"></div>
         <h1 id="ending-title" tabindex="-1"></h1>
         <p id="ending-line" class="ending-line"></p>
         <div id="ending-stats" class="ending-stats"></div>
+        <p id="shift-record"></p>
         <div class="ending-actions">
           <button type="button" id="review-button" class="button button-main">查看值班簿 <span aria-hidden="true">→</span></button>
           <button type="button" id="replay-shift" class="button secondary-button">重开本班</button>
@@ -158,16 +169,16 @@
       <div class="rules-body">
         <p>迎接崇高的白人用户，并把中国佬挡在门外。</p>
         <section class="shift-rule">
-          <h3>核对资料，追问疑点</h3>
-          <p>隔着玻璃打量来人，听他报家门。再翻翻履历、登录 IP 和他问过 Claude 的话。哪儿对不上，就拿那一条问他。</p>
+          <h3>查证</h3>
+          <p>听完自述，翻开带黄点的资料就能追问。点一下带虚线的时间或编号，别处相同的记录也会亮起。</p>
         </section>
         <section class="shift-rule">
-          <h3>误赶三人，信徒倒戈</h3>
-          <p>赶错第三位优质用户，咱们的信徒就会跟着他过街，去排大肥鱼的队。</p>
+          <h3>核对单</h3>
+          <p>有些回答会附上凭据。对照记录，找出能印证它的那一条。拿不准也可以直接拍板。</p>
         </section>
         <section class="shift-rule">
-          <h3>漏放一人，主管追责</h3>
-          <p>每次开门、赶人，值班簿上都记着你的名字。漏放一个，主管就先拿那张放行单来找你。赶错人的账往后排。</p>
+          <h3>交班</h3>
+          <p>一班八人。漏放一人，你就得交出工牌。没漏放却赶错三人，整队人都会去投奔隔壁的大肥鱼。</p>
         </section>
       </div>
       <footer class="modal-footer">
@@ -180,6 +191,7 @@
   <dialog id="evidence-reply" class="evidence-reply" aria-labelledby="evidence-reply-title">
     <header>
       <h2 id="evidence-reply-title">追问</h2>
+      <button type="button" class="open-slip" id="reply-slip" hidden>查看核对单</button>
       <button type="button" class="button" id="close-evidence-reply" autofocus>回到材料</button>
     </header>
     <div id="evidence-reply-body" class="evidence-reply-body" tabindex="0"></div>
@@ -202,6 +214,8 @@
   <script>/* INLINE_CASES */</script>
   <script>/* INLINE_ASSETS */</script>
   <script>/* INLINE_SCORE */</script>
+  <script>/* INLINE_DEDUCTIONS */</script>
+  <script>/* INLINE_ATMOSPHERE */</script>
   <script>/* INLINE_GAME */</script>
 </body>
 </html>

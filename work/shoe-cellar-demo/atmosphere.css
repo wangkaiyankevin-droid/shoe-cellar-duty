@@ -1,0 +1,82 @@
+/* The scene is a single 1672 × 941 plate. All effects travel with that plate. */
+.night-yard, .night-yard canvas, .gate-signal, .night-yard::before, .night-yard::after {
+  position: absolute;
+  pointer-events: none;
+}
+.night-yard { inset: 0; }
+.night-yard::before, .night-yard::after {
+  content: "";
+  mix-blend-mode: screen;
+}
+.night-yard::before {
+  left: 23%;
+  top: 13%;
+  width: 66%;
+  height: 60%;
+  background:
+    radial-gradient(ellipse 10% 24% at 14.5% 31%, #ffc78538, transparent),
+    radial-gradient(ellipse 8% 27% at 72.5% 38%, #ffa85335, transparent),
+    radial-gradient(ellipse 9% 6% at 72% 94%, #ffaf5447, transparent);
+  animation: yard-reflection 6.8s ease-in-out alternate infinite;
+}
+.night-yard::after {
+  left: 5%;
+  top: 8%;
+  width: 17%;
+  height: 28%;
+  background: radial-gradient(ellipse closest-side, #ffb25247, #ff9c3828 47%, transparent);
+  animation: yard-reflection 4.3s -1.5s ease-in-out alternate infinite;
+}
+@keyframes yard-reflection {
+  0%, 13% { opacity: .35; }
+  46% { opacity: .8; }
+  64% { opacity: .61; }
+  100% { opacity: .94; }
+}
+.splash-plate .yard-rain { opacity: .94; }
+.scene-art .yard-rain { opacity: .81; }
+.gate-lane, .gate-arm { visibility: hidden; }
+.scene-art .has-barrier :is(.gate-lane, .gate-arm) { visibility: visible; }
+.gate-arm {
+  transform-origin: right center;
+  transition: transform .48s cubic-bezier(.42,.05,.78,.97);
+}
+.night-yard.gate-active[data-signal="go"] .gate-arm {
+  transform: rotate(76deg);
+  transition: transform .76s 65ms cubic-bezier(.27,.04,.2,1);
+}
+
+/* Relight the original glass, its casing and the two puddles of light. */
+.gate-signal {
+  inset: 0;
+  background: var(--scene-image) center / 100% 100% no-repeat;
+  mask-image:
+    radial-gradient(ellipse 4% 8% at 87.43% 48%, #000 36%, transparent 97%),
+    radial-gradient(ellipse 7% 10% at 93.45% 73.5%, #000 42%, transparent 92%),
+    radial-gradient(ellipse 12% 5% at 91% 86%, #0009 12%, transparent 96%);
+  opacity: 0;
+  transition: opacity .24s ease-out;
+}
+.night-yard.gate-active .gate-signal { opacity: 1; }
+.night-yard[data-signal="go"] .gate-signal {
+  filter: hue-rotate(111deg) saturate(1.45) brightness(1.14);
+}
+.night-yard[data-signal="stop"] .gate-signal {
+  filter: hue-rotate(-42deg) saturate(2.1);
+}
+.gate-signal::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 4% 6% at 87.4% 48%, #fff9c7ba, #ffad3694 20%, transparent 96%),
+    radial-gradient(ellipse 8% 11% at 93.5% 73.5%, #fff1ac59, #ffad3638 42%, transparent 90%);
+  mix-blend-mode: screen;
+}
+.night-yard.yard-paused::before,
+.night-yard.yard-paused::after { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .night-yard::before, .night-yard::after { animation: none; opacity: .45; }
+  .night-yard .gate-arm, .night-yard.gate-active[data-signal="go"] .gate-arm,
+  .night-yard .gate-signal { transition: none; }
+}
